@@ -131,8 +131,43 @@ class PaymentSerializer(CentreScopedRelationMixin, serializers.ModelSerializer):
             )
         return attrs
 
+    def _check_balance(self, subscription, amount, exclude=None):
+        if subscription.status == Subscription.Status.CANCELLED:
+            raise serializers.ValidationError(
+                {"subscription": "This subscription is cancelled; no payment can be recorded."}
+            )
+        remaining = subscription.remaining_balance(exclude_payment=exclude)
+        if amount > remaining:
+            raise serializers.ValidationError(
+                {
+                    "amount": (
+                        f"Payment of {amount} exceeds the remaining balance of "
+                        f"{remaining} on this subscription."
+                    )
+                }
+            )
+
     def create(self, validated_data):
         request = self.context.get("request")
         if request and request.user.is_authenticated:
             validated_data.setdefault("recorded_by", request.user)
-        return super().create(validated_data)
+
+        # Two payments submitted at the same moment would both pass the check in
+        # validate(); the row lock makes the second one wait, so it sees the
+        # first one's effect and is rejected if the balance is now short.
+        with transaction.atomic():
+            subscription = Subscription.objects.select_for_update().get(
+                pk=validated_data["subscription"].pk
+            )
+            self._check_balance(subscription, validated_data["amount"])
+            validated_data["subscription"] = subscription
+            return super().create(validated_data)
+
+    def update(self, instance, validated_data):
+        subscription = validated_data.get("subscription", instance.subscription)
+        amount = validated_data.get("amount", instance.amount)
+        with transaction.atomic():
+            locked = Subscription.objects.select_for_update().get(pk=subscription.pk)
+            self._check_balance(locked, amount, exclude=instance)
+            validated_data["subscription"] = locked
+            return super().update(instance, validated_data)
