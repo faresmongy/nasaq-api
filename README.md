@@ -30,8 +30,10 @@ It is an independent, open-source API implementation of the same problem domain 
 - **Pagination** on every list endpoint. `?page_size=` is honoured up to a hard cap of 100.
 - **Filtering, search and ordering** with `django-filter` and DRF's filter backends, at least on students and payments.
 - **Validation at the boundary** with readable error bodies: `{"detail": "Validation failed.", "errors": {"amount": ["Payment of 500.00 exceeds the remaining balance of 300.00 on this subscription."]}}`.
+- **Caching** for the dashboard summary and the four heaviest list endpoints, through Django's cache framework: Redis when `REDIS_URL` is set, the in-process cache otherwise, with version-based invalidation on every write.
+- **Background jobs** with Celery: a task that flags subscriptions as overdue, a task that emails a payment reminder, and a daily beat schedule that runs both. With no broker configured the tasks run inline, so a local run needs nothing extra.
 - **OpenAPI 3 schema** at `/api/schema/`, Swagger UI at `/api/docs/`, ReDoc at `/api/redoc/`.
-- **70 tests** covering auth, permission isolation, validation, pagination, filtering and the money and attendance rules.
+- **91 tests** covering auth, permission isolation, validation, pagination, filtering and the money and attendance rules.
 - **Docker** (Postgres + web), **GitHub Actions** (ruff + the suite against PostgreSQL), and a live deployment on Vercel with Neon PostgreSQL, both free tiers that need no card.
 
 ## Endpoints
@@ -52,6 +54,7 @@ It is an independent, open-source API implementation of the same problem domain 
 | GET, POST | `/api/subscriptions/` | Subscriptions with `total_paid` and `balance`. |
 | GET, POST | `/api/payments/` | Payments. `?method=`, `?paid_after=`, `?paid_before=`, `?student=`, `?search=`. |
 | GET, POST | `/api/teachers/` | Staff management. Admin only. |
+| GET | `/api/reports/summary/` | Dashboard aggregates: active students and groups, attendance rate, outstanding balance, overdue subscriptions. Cached. |
 | GET | `/api/health/` | Liveness plus a database check. |
 | GET | `/api/schema/` | OpenAPI 3 schema (YAML). |
 
@@ -119,7 +122,7 @@ DATABASE_URL=postgres://nasaq:nasaq@localhost:5432/nasaq python manage.py test  
 ruff check . && ruff format --check .
 ```
 
-70 tests, all passing on SQLite and on PostgreSQL 16.2. They cover:
+91 tests, all passing on SQLite and on PostgreSQL 16.2. They cover:
 
 - registration, login, refresh, logout and refresh blacklisting;
 - permission isolation between two centres, for list, retrieve, update, delete and writable foreign keys;
@@ -127,7 +130,42 @@ ruff check . && ruff format --check .
 - payment limits (equal to the balance is fine, one piastre over is not), cancelled subscriptions, duplicate active subscriptions;
 - pagination defaults, the client-set page size, and the cap;
 - filtering, search, ordering, and unknown ordering fields;
-- the schema, the docs pages and the health endpoint.
+- the schema, the docs pages, the health endpoint and the root redirect;
+- the cache: a page served from it, invalidation after an API write, keys kept per centre and per filter;
+- the tasks: overdue marking with a grace period, reminders that email the guardian and record the time, the daily run, and eager mode when there is no broker.
+
+## How the pieces fit together
+
+```
+browser / phone
+      |
+      v
+Django REST API  (gunicorn in Docker, a Python function on Vercel)
+   |          |
+   |          +--> Redis: cached pages and the Celery broker
+   +--> PostgreSQL
+
+worker (celery)  --> mark overdue subscriptions, email payment reminders
+beat   (celery)  --> queues the daily billing run at 06:00 UTC
+```
+
+## Running the worker locally
+
+The API runs without Redis or a worker: the cache falls back to the process's own memory and the tasks run inline. To run them the way production does:
+
+```bash
+redis-server &
+export REDIS_URL=redis://localhost:6379/0
+export CELERY_BROKER_URL=redis://localhost:6379/1
+
+celery -A config.celery:app worker --loglevel=info      # terminal 1
+celery -A config.celery:app beat --loglevel=info        # terminal 2
+
+# or run one task now, no worker needed
+python manage.py shell -c "from billing.tasks import daily_billing_run; print(daily_billing_run())"
+```
+
+`docker compose up` starts the API, PostgreSQL, Redis, the worker and beat together.
 
 ## Technical decisions
 
@@ -138,6 +176,10 @@ ruff check . && ruff format --check .
 **PostgreSQL in production, SQLite for a quick run.** Same migrations, one `DATABASE_URL` switch. PostgreSQL is what the deployment uses because of the constraints below, real concurrent writes, and a database that a host can back up.
 
 **Money as `Decimal`, checked three times.** The serializer rejects an overpayment with a message that names the remaining balance, the model's `clean()` repeats the rule for the admin and shell, and the database has `CHECK` constraints for the invariants that must never be violated. A unique index on `(student, group)` where `status = 'active'` makes "one active subscription per group" a database fact rather than a convention.
+
+**Caching on the read paths that cost the most, and nowhere else.** The dashboard summary runs five aggregate queries across four tables; the students, groups, subscriptions and payments lists are the pages a centre actually opens all day. Those are cached for `CACHE_TTL_SECONDS` (60 by default). Every write bumps a version counter for its model, and every cache key embeds that version, so a change retires the old entries instead of leaving a reader on stale data: the invalidation is not a best-effort delete, it is a different key. The counter approach works identically on Redis and on the local in-memory cache, which matters because the two must behave the same in a test run. The key also carries the requester's centre and the full query string, so caching cannot cross the permission boundary or mix a filtered page with an unfiltered one.
+
+**Celery with a real job, and a way to run without it.** The tasks are ordinary functions decorated with `@shared_task`: a worker can run them, and a test or a shell can call them directly, which is how the suite exercises them. When no broker is configured the app switches to eager mode, so `docker compose`-free local runs and CI still behave sensibly instead of failing to connect. The beat schedule is a single daily job that marks overdue subscriptions and then reminds whoever still owes, rather than a scatter of cron entries.
 
 **A schema that is part of the build.** `drf-spectacular` generates the OpenAPI document from the code, so the Swagger page and the README cannot drift from the serializers, and the test suite asserts the schema is served.
 
@@ -160,6 +202,8 @@ ruff check . && ruff format --check .
 It runs on Vercel as a Python function against a Neon PostgreSQL database from the Vercel Marketplace, both on free tiers that need no card. Vercel detects `manage.py`, reads `WSGI_APPLICATION` and serves `config/wsgi.py:application`; `vercel.json` runs `collectstatic`, the migrations and the seed at build time, so a fresh database is never empty.
 
 The settings module reads `DATABASE_URL` from the integration, derives `ALLOWED_HOSTS` and `CSRF_TRUSTED_ORIGINS` from the domain Vercel injects, and exempts `/api/health/` from the HTTPS redirect in code. On serverless the signing key has to be stable across instances, so `DJANGO_SECRET_KEY` is set explicitly there rather than generated per container.
+
+**What the live deployment does and does not run.** It runs the API and the cache, with the cache in the process's own memory (Vercel has no Redis attached to this project), so each instance caches its own pages for the 60-second TTL. It does **not** run a Celery worker or beat: a serverless function has no long-lived process to host them. Background jobs are therefore a local and Docker feature, not part of the live demo; the code, the tasks and their tests are the same either way, and `docker compose up` runs them for real.
 
 Measured on the live instance: cold `GET /api/health/` 0.20 s, `/api/docs/` 0.27 s, a login 0.57 s. [DEPLOYMENT.md](DEPLOYMENT.md) has the exact commands, what serverless changes, and the hosts that were ruled out (Railway's trial gate, and the free tiers that ask for a card).
 

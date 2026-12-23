@@ -50,6 +50,16 @@ That is the sequence that produced the live instance.
 | `DJANGO_SECURE_REDIRECT_EXEMPT` | no | Defaults to `api/health/`. |
 | `DJANGO_SECURE_SSL_REDIRECT` | no | Defaults to `true`; `false` only for a local Docker run. |
 | `JWT_ACCESS_MINUTES` / `JWT_REFRESH_DAYS` | no | 30 minutes and 1 day. |
+| `REDIS_URL` | no on Vercel | Sets both the cache backend and the Celery broker. Without it the cache is per-process memory and tasks run inline. |
+| `CACHE_TTL_SECONDS` | no | 60 by default. |
+| `CELERY_BROKER_URL` | no | Defaults to `REDIS_URL`; without either, tasks run eagerly. |
+| `BILLING_REMINDER_EMAIL` | no | Where payment reminders go until a real mailbox is connected. |
+
+## Background jobs and caching on Vercel
+
+The live instance runs the API and its cache only. Vercel has no long-lived process, so there is no Celery worker and no beat scheduler there, and no Redis attached to the project: each function instance keeps its own cache for the 60-second TTL. Background jobs are a local and Docker feature (see the worker and beat services in `docker-compose.yml`), not part of the live demo.
+
+To run them in production, deploy the same image to a container host and start `celery -A config.celery:app worker` and `celery -A config.celery:app beat` alongside it, pointing both at the same `REDIS_URL`.
 
 ## Turning the demo into a real deployment
 
