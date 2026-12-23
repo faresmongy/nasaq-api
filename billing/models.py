@@ -16,6 +16,7 @@ class Subscription(models.Model):
 
     class Status(models.TextChoices):
         ACTIVE = "active", "Active"
+        OVERDUE = "overdue", "Overdue"
         PAUSED = "paused", "Paused"
         CANCELLED = "cancelled", "Cancelled"
 
@@ -25,6 +26,9 @@ class Subscription(models.Model):
     ends_on = models.DateField(null=True, blank=True)
     price = models.DecimalField(max_digits=8, decimal_places=2)
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.ACTIVE)
+    last_reminder_at = models.DateTimeField(
+        null=True, blank=True, help_text="When the payment reminder last went out."
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

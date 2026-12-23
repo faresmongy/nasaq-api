@@ -17,6 +17,8 @@ dependencies = [
     "psycopg[binary]==3.1.19",
     "gunicorn==22.0.0",
     "whitenoise==6.6.0",
+    "celery[redis]==5.4.0",
+    "redis==5.0.8",
 ]
 
 [tool.ruff]

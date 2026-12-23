@@ -7,6 +7,8 @@ from an environment variable, so the same code runs everywhere.
 from datetime import timedelta
 from pathlib import Path
 
+from celery.schedules import crontab
+
 from config.env import env, env_bool, env_list, load_dotenv, parse_database_url
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
@@ -138,6 +140,52 @@ SIMPLE_JWT = {
     "UPDATE_LAST_LOGIN": True,
     "AUTH_HEADER_TYPES": ("Bearer",),
 }
+
+# --------------------------------------------------------------------------
+# Cache
+# --------------------------------------------------------------------------
+# Redis when REDIS_URL is set, the in-process cache otherwise, so a fresh clone
+# runs with one command and the same code path is exercised in both cases.
+REDIS_URL = env("REDIS_URL", "")
+
+if REDIS_URL:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.redis.RedisCache",
+            "LOCATION": REDIS_URL,
+        }
+    }
+else:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            "LOCATION": "nasaq-local-cache",
+        }
+    }
+
+CACHE_TTL_SECONDS = int(env("CACHE_TTL_SECONDS", "60"))
+
+# --------------------------------------------------------------------------
+# Celery
+# --------------------------------------------------------------------------
+# With no broker configured the tasks still work: they run inline in the
+# calling process, which keeps a local run and the test suite worker-free.
+CELERY_BROKER_URL = env("CELERY_BROKER_URL", REDIS_URL or "memory://")
+CELERY_RESULT_BACKEND = env("CELERY_RESULT_BACKEND", "")
+CELERY_TASK_ALWAYS_EAGER = not bool(env("CELERY_BROKER_URL", REDIS_URL or ""))
+CELERY_TASK_EAGER_PROPAGATES = True
+CELERY_TIMEZONE = "UTC"
+CELERY_BEAT_SCHEDULE = {
+    "daily-billing-run": {
+        "task": "billing.tasks.daily_billing_run",
+        "schedule": crontab(hour=6, minute=0),
+    },
+}
+
+EMAIL_BACKEND = env("EMAIL_BACKEND", "django.core.mail.backends.console.EmailBackend")
+DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", "billing@nasaq.test")
+# Where payment reminders go until the centre connects a real mailbox.
+BILLING_REMINDER_EMAIL = env("BILLING_REMINDER_EMAIL", "guardians@nasaq.test")
 
 SPECTACULAR_SETTINGS = {
     "TITLE": "Nasaq API",
