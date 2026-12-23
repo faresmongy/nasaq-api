@@ -6,13 +6,15 @@ from rest_framework.permissions import IsAuthenticated
 from billing.filters import PaymentFilter, SubscriptionFilter
 from billing.models import Payment, Subscription
 from billing.serializers import PaymentSerializer, SubscriptionSerializer
+from core.caching import CachedListMixin
 from core.mixins import CentreScopedQuerysetMixin
 from core.permissions import IsSameCentre
 
 
-class SubscriptionViewSet(CentreScopedQuerysetMixin, viewsets.ModelViewSet):
+class SubscriptionViewSet(CachedListMixin, CentreScopedQuerysetMixin, viewsets.ModelViewSet):
     """What each student owes, with the paid total and the remaining balance."""
 
+    cache_scope = "subscription"
     queryset = Subscription.objects.select_related("student", "group").prefetch_related("payments")
     serializer_class = SubscriptionSerializer
     permission_classes = [IsAuthenticated, IsSameCentre]
@@ -23,9 +25,10 @@ class SubscriptionViewSet(CentreScopedQuerysetMixin, viewsets.ModelViewSet):
     ordering = ["-started_on"]
 
 
-class PaymentViewSet(CentreScopedQuerysetMixin, viewsets.ModelViewSet):
+class PaymentViewSet(CachedListMixin, CentreScopedQuerysetMixin, viewsets.ModelViewSet):
     """Payments received against a subscription."""
 
+    cache_scope = "payment"
     queryset = Payment.objects.select_related(
         "subscription", "subscription__student", "subscription__group"
     )

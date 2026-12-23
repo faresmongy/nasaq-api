@@ -12,13 +12,15 @@ from academics.serializers import (
     SessionSerializer,
     StudentSerializer,
 )
+from core.caching import CachedListMixin
 from core.mixins import CentreScopedQuerysetMixin
 from core.permissions import IsSameCentre
 
 
-class StudentViewSet(CentreScopedQuerysetMixin, viewsets.ModelViewSet):
+class StudentViewSet(CachedListMixin, CentreScopedQuerysetMixin, viewsets.ModelViewSet):
     """Students of the signed-in user's centre."""
 
+    cache_scope = "student"
     queryset = Student.objects.all()
     serializer_class = StudentSerializer
     permission_classes = [IsAuthenticated, IsSameCentre]
@@ -31,9 +33,10 @@ class StudentViewSet(CentreScopedQuerysetMixin, viewsets.ModelViewSet):
         serializer.save(centre=self.request.user.centre)
 
 
-class GroupViewSet(CentreScopedQuerysetMixin, viewsets.ModelViewSet):
+class GroupViewSet(CachedListMixin, CentreScopedQuerysetMixin, viewsets.ModelViewSet):
     """Teaching groups, with the teacher and the student count."""
 
+    cache_scope = "group"
     queryset = Group.objects.select_related("teacher").annotate(
         student_count=Count("subscriptions", distinct=True)
     )

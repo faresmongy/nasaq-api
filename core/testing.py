@@ -7,6 +7,7 @@ teacher in one centre can never reach a row in the other.
 from datetime import date, time, timedelta
 from decimal import Decimal
 
+from django.core.cache import cache
 from rest_framework.test import APITestCase
 from rest_framework_simplejwt.tokens import RefreshToken
 
@@ -18,6 +19,11 @@ PASSWORD = "Str0ngPass!2026"
 
 
 class BaseAPITestCase(APITestCase):
+    def setUp(self):
+        # The cache outlives a test, and Redis especially would carry one test's
+        # pages into the next.
+        cache.clear()
+
     @classmethod
     def setUpTestData(cls):
         cls.centre_a = Centre.objects.create(name="Alpha Centre")

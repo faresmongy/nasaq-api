@@ -7,6 +7,7 @@ from drf_spectacular.views import SpectacularAPIView, SpectacularRedocView, Spec
 from rest_framework.routers import DefaultRouter
 
 from accounts.views import TeacherViewSet
+from core.reports import centre_summary
 from core.views import health
 
 api_router = DefaultRouter()
@@ -20,6 +21,7 @@ urlpatterns = [
     path("api/", include("academics.urls")),
     path("api/", include("billing.urls")),
     path("api/", include(api_router.urls)),
+    path("api/reports/summary/", centre_summary, name="centre-summary"),
     path("api/health/", health, name="health"),
     path("api/schema/", SpectacularAPIView.as_view(), name="schema"),
     path(
