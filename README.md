@@ -29,11 +29,12 @@ It is an independent, open-source API implementation of the same problem domain 
 - **PostgreSQL in production**, SQLite for a quick local run. Everything is configured from environment variables.
 - **Pagination** on every list endpoint. `?page_size=` is honoured up to a hard cap of 100.
 - **Filtering, search and ordering** with `django-filter` and DRF's filter backends, at least on students and payments.
+- **Rate limiting**: a scoped throttle on login and registration, plus global anonymous and per-user rates, all set by environment variable.
 - **Validation at the boundary** with readable error bodies: `{"detail": "Validation failed.", "errors": {"amount": ["Payment of 500.00 exceeds the remaining balance of 300.00 on this subscription."]}}`.
 - **Caching** for the dashboard summary and the four heaviest list endpoints, through Django's cache framework: Redis when `REDIS_URL` is set, the in-process cache otherwise, with version-based invalidation on every write.
 - **Background jobs** with Celery: a task that flags subscriptions as overdue, a task that emails a payment reminder, and a daily beat schedule that runs both. With no broker configured the tasks run inline, so a local run needs nothing extra.
 - **OpenAPI 3 schema** at `/api/schema/`, Swagger UI at `/api/docs/`, ReDoc at `/api/redoc/`.
-- **91 tests** covering auth, permission isolation, validation, pagination, filtering and the money and attendance rules.
+- **100 tests** covering auth, permission isolation, validation, pagination, filtering and the money and attendance rules.
 - **Docker** (Postgres + web), **GitHub Actions** (ruff + the suite against PostgreSQL), and a live deployment on Vercel with Neon PostgreSQL, both free tiers that need no card.
 
 ## Endpoints
@@ -122,7 +123,7 @@ DATABASE_URL=postgres://nasaq:nasaq@localhost:5432/nasaq python manage.py test  
 ruff check . && ruff format --check .
 ```
 
-91 tests, all passing on SQLite and on PostgreSQL 16.2. They cover:
+100 tests, all passing on SQLite and on PostgreSQL 16.2. They cover:
 
 - registration, login, refresh, logout and refresh blacklisting;
 - permission isolation between two centres, for list, retrieve, update, delete and writable foreign keys;
@@ -178,6 +179,10 @@ python manage.py shell -c "from billing.tasks import daily_billing_run; print(da
 **Money as `Decimal`, checked three times.** The serializer rejects an overpayment with a message that names the remaining balance, the model's `clean()` repeats the rule for the admin and shell, and the database has `CHECK` constraints for the invariants that must never be violated. A unique index on `(student, group)` where `status = 'active'` makes "one active subscription per group" a database fact rather than a convention.
 
 **Caching on the read paths that cost the most, and nowhere else.** The dashboard summary runs five aggregate queries across four tables; the students, groups, subscriptions and payments lists are the pages a centre actually opens all day. Those are cached for `CACHE_TTL_SECONDS` (60 by default). Every write bumps a version counter for its model, and every cache key embeds that version, so a change retires the old entries instead of leaving a reader on stale data: the invalidation is not a best-effort delete, it is a different key. The counter approach works identically on Redis and on the local in-memory cache, which matters because the two must behave the same in a test run. The key also carries the requester's centre and the full query string, so caching cannot cross the permission boundary or mix a filtered page with an unfiltered one.
+
+**Aggregates in the query, not in the serializer.** The subscription list sums payments once in the queryset (`annotate(Sum(...))`) instead of running two aggregates per row, which took the page from two queries per subscription to three queries in total at any size. The tests compare query counts at two dataset sizes with `CaptureQueriesContext` rather than pinning a number, so a regression reads as "queries grew with the row count" and the test does not break whenever an unrelated query is added.
+
+**A payment balance that cannot be raced.** `validate()` rejects an overpayment early with a readable message, but the authoritative check runs inside a transaction with `select_for_update()` on the subscription: the second of two simultaneous payments waits for the first to commit, then sees the reduced balance and is rejected. The tests assert the `FOR UPDATE` statement is actually issued on PostgreSQL, and that a second payment after the first commits is refused.
 
 **Celery with a real job, and a way to run without it.** The tasks are ordinary functions decorated with `@shared_task`: a worker can run them, and a test or a shell can call them directly, which is how the suite exercises them. When no broker is configured the app switches to eager mode, so `docker compose`-free local runs and CI still behave sensibly instead of failing to connect. The beat schedule is a single daily job that marks overdue subscriptions and then reminds whoever still owes, rather than a scatter of cron entries.
 

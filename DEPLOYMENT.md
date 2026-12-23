@@ -54,6 +54,7 @@ That is the sequence that produced the live instance.
 | `CACHE_TTL_SECONDS` | no | 60 by default. |
 | `CELERY_BROKER_URL` | no | Defaults to `REDIS_URL`; without either, tasks run eagerly. |
 | `BILLING_REMINDER_EMAIL` | no | Where payment reminders go until a real mailbox is connected. |
+| `THROTTLE_AUTH` / `THROTTLE_ANON` / `THROTTLE_USER` | no | Rate limits, default `10/min`, `60/min` and `1000/hour`. |
 
 ## Background jobs and caching on Vercel
 
