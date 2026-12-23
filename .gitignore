@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+*.sqlite3
+db.sqlite3
+.env
+.env.*
+!.env.example
+.venv/
+venv/
+staticfiles/
+media/
+.pytest_cache/
+.ruff_cache/
+.DS_Store
+coverage.xml
+htmlcov/

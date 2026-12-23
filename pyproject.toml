@@ -1,0 +1,23 @@
+[project]
+name = "nasaq-api"
+version = "1.0.0"
+description = "REST API for a private tutoring centre: students, groups, sessions, attendance, subscriptions and payments."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Fares Mongy" }]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+exclude = ["migrations"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "DJ"]
+ignore = ["B008"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["accounts", "academics", "billing", "config", "core"]
+
+[tool.ruff.format]
+quote-style = "double"
