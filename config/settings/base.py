@@ -72,6 +72,19 @@ WSGI_APPLICATION = "config.wsgi.application"
 DATABASE_URL = env("DATABASE_URL", "")
 if DATABASE_URL:
     DATABASES = {"default": parse_database_url(DATABASE_URL)}
+elif env("PGHOST"):
+    # Hosts that inject the discrete PostgreSQL variables instead of one URL.
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.postgresql",
+            "NAME": env("PGDATABASE", "postgres"),
+            "USER": env("PGUSER", "postgres"),
+            "PASSWORD": env("PGPASSWORD", ""),
+            "HOST": env("PGHOST"),
+            "PORT": env("PGPORT", "5432"),
+            "CONN_MAX_AGE": 60,
+        }
+    }
 else:
     DATABASES = {
         "default": {
