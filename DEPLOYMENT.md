@@ -1,74 +1,74 @@
 # Deployment
 
-The app runs on Railway. Its Free plan is $0/month, includes $5 of usage, needs no credit card, and gives a public URL plus a managed PostgreSQL. Nothing has to be typed into a settings screen: the settings module reads what Railway injects.
+**Live instance: https://nasaq-api-eight.vercel.app** - Swagger at `/api/docs/`, health at `/api/health/`.
 
-## Deploying it
+It runs as a Vercel Python function against a Neon PostgreSQL database provisioned through the Vercel Marketplace. Both are free tiers with no credit card.
 
-Five clicks, no pasted values:
+## How it is put together
 
-1. <https://railway.com> -> **Login** -> **Continue with GitHub** -> **Authorize**. This is the only step that needs the account owner.
-2. **New Project** -> **Deploy from GitHub repo** -> `faresmongy/nasaq-api`. Railway finds the `Dockerfile` and `railway.json` and builds the image.
-3. In the project: **Create** -> **Database** -> **Add PostgreSQL**.
-4. Open the web service -> **Variables** -> **Add Reference** -> the PostgreSQL service -> `DATABASE_URL`. (Railway's database service exposes `DATABASE_URL`; a service in the same project has to reference it, and this is the click that does it.)
-5. Web service -> **Settings** -> **Networking** -> **Generate Domain**.
-
-The API is then at `https://<name>.up.railway.app`, Swagger at `/api/docs/`, the health check at `/api/health/`.
-
-On the first boot `railway.json` runs the migrations and `seed_demo` before gunicorn starts, so the demo logins work immediately: `admin@nasaq.test`, `mona@nasaq.test` and `nadia@nasaq.test`, password `NasaqDemo!2026`.
-
-The Free plan sleeps an idle service. The first request after a quiet spell takes 10-20 seconds while the container wakes; that is the plan, not a fault.
-
-## What configures itself, and what does not
-
-| Setting | Where it comes from |
+| Piece | What it does |
 | --- | --- |
-| `DATABASE_URL` | The reference added in step 4. `config/settings/base.py` also accepts the discrete `PGHOST`/`PGUSER`/`PGPASSWORD`/`PGDATABASE` variables, so either style of database connection works. With neither, it falls back to SQLite for a local run. |
-| `ALLOWED_HOSTS` | Built from `RAILWAY_PUBLIC_DOMAIN`, which Railway injects into the service. `localhost` and `127.0.0.1` are always included. |
-| `CSRF_TRUSTED_ORIGINS` | Built as `https://$RAILWAY_PUBLIC_DOMAIN`. |
-| `SECRET_KEY` | If `DJANGO_SECRET_KEY` is absent, one is generated once per container, written to `/tmp/nasaq-api-secret-key` with mode `0600` and shared by every gunicorn worker (gunicorn also runs with `--preload`). A warning is logged at boot. |
-| Health-check exemption | `SECURE_REDIRECT_EXEMPT` defaults to `api/health/` in the settings module, so the host's probe is not redirected to HTTPS. |
-| `PORT` | Injected by Railway; gunicorn binds to it. |
-| `DJANGO_SETTINGS_MODULE` | Baked into the image (`config.settings.prod`). |
+| `vercel.json` | Sets the build command (`collectstatic`, `migrate`, `seed_demo`) and the function limits. |
+| Vercel Python runtime | Finds `manage.py`, reads `WSGI_APPLICATION` from the settings and serves `config/wsgi.py:application` as a function. No Dockerfile involved. |
+| Neon (Vercel Marketplace) | Provides `DATABASE_URL` to the project; the settings module already reads it. |
+| `pyproject.toml` | The dependency list Vercel installs from. `requirements.txt` stays for Docker and CI. |
+| Environment variables | `DJANGO_SETTINGS_MODULE=config.settings.prod` and `DJANGO_SECRET_KEY` (a secret). Everything else is derived. |
 
-### The secret key trade, stated plainly
+The build command runs the migrations and the seed against Neon on every deploy, so a fresh database is never empty. `seed_demo` is idempotent.
 
-A generated key means the signing key changes whenever the container is replaced, so every issued token stops working and users sign in again. For a demo API with a documented login that is a fair trade for removing a required secret from the deploy flow. It is not the right trade for anything real: set `DJANGO_SECRET_KEY` (50+ random characters) in the service variables, and the generated key is never used. The settings module never falls back to a hardcoded key.
+## Deploying it yourself
 
-### Custom domain
+```bash
+npx vercel login
+npx vercel link --project nasaq-api
+npx vercel integration accept-terms neon --yes
+npx vercel integration add neon --name nasaq-db --json
+printf '%s' "$(python -c 'from django.core.management.utils import get_random_secret_key as k; print(k())')" \
+  | npx vercel env add DJANGO_SECRET_KEY production
+printf '%s' config.settings.prod | npx vercel env add DJANGO_SETTINGS_MODULE production
+npx vercel --prod
+```
 
-Add the domain under **Networking**, then set `DJANGO_ALLOWED_HOSTS` and `DJANGO_CSRF_TRUSTED_ORIGINS` (with `https://`) to include it, because the automatic values only cover the Railway domain.
+That is the sequence that produced the live instance.
 
-### Turning the demo into a real deployment
+## What serverless changes, honestly
 
-Remove `python manage.py seed_demo` from `startCommand` in `railway.json`, add a real `DJANGO_SECRET_KEY`, and create the first admin with `python manage.py createsuperuser` from the Railway shell.
+- **No long-lived process.** Each request can land on a fresh function instance. That is why `DJANGO_SECRET_KEY` is set explicitly here instead of using the per-container generated key: with several instances, a generated key would invalidate tokens at random. Cold starts measured on the live instance: `GET /api/health/` 0.20 s, `GET /api/docs/` 0.27 s, a login 0.57 s.
+- **No writable disk.** Nothing writes to disk at request time: static files are collected at build and served by WhiteNoise from the bundle, and the database is external. Media uploads would need object storage.
+- **Function duration.** Queries are small and indexed; `maxDuration` is 60 s in `vercel.json`, far above what any endpoint needs.
+- **Everything the reviewer asked for still runs in-process:** JWT auth with refresh blacklisting, role and centre permissions, pagination, filtering, search, ordering, the OpenAPI schema and the Swagger page.
 
 ## Environment variables
 
 | Variable | Required | Notes |
 | --- | --- | --- |
-| `DJANGO_SETTINGS_MODULE` | no | Defaults to `config.settings.prod` in the image. |
-| `DJANGO_SECRET_KEY` | no | Recommended for anything real. Generated per container when absent. |
-| `DJANGO_ALLOWED_HOSTS` | no | Defaults to `localhost`, `127.0.0.1` and `RAILWAY_PUBLIC_DOMAIN`. |
-| `DJANGO_CSRF_TRUSTED_ORIGINS` | no | Defaults to `https://$RAILWAY_PUBLIC_DOMAIN`. |
-| `DATABASE_URL` or `PG*` | yes for PostgreSQL | SQLite is the fallback, meant for local runs only. |
+| `DJANGO_SETTINGS_MODULE` | yes on Vercel | `config.settings.prod`. The Docker image sets it itself. |
+| `DJANGO_SECRET_KEY` | yes on serverless | A per-instance generated key would break tokens across instances. |
+| `DATABASE_URL` | yes | Injected by the Neon integration. `PGHOST`/`PGUSER`/`PGPASSWORD`/`PGDATABASE` also work. Empty means SQLite, for local runs only. |
+| `DJANGO_ALLOWED_HOSTS` | no | Derived from `VERCEL_PROJECT_PRODUCTION_URL` / `VERCEL_URL`, or `RAILWAY_PUBLIC_DOMAIN` on Railway. |
+| `DJANGO_CSRF_TRUSTED_ORIGINS` | no | Derived as `https://<public domain>`. |
 | `DJANGO_SECURE_REDIRECT_EXEMPT` | no | Defaults to `api/health/`. |
-| `DJANGO_SECURE_SSL_REDIRECT` | no | Defaults to `true`; set `false` only for a local Docker run. |
+| `DJANGO_SECURE_SSL_REDIRECT` | no | Defaults to `true`; `false` only for a local Docker run. |
 | `JWT_ACCESS_MINUTES` / `JWT_REFRESH_DAYS` | no | 30 minutes and 1 day. |
 
-## Any other host
+## Turning the demo into a real deployment
 
-The image is `python:3.12-slim` plus gunicorn, and the app needs only `DATABASE_URL` to boot:
+Remove `python manage.py seed_demo` from `buildCommand` in `vercel.json`, create the first admin with `python manage.py createsuperuser` against the production database, and set `DJANGO_ALLOWED_HOSTS` if you attach a custom domain.
+
+## Other hosts
+
+The repository is still a normal Django project with a Dockerfile, gunicorn and WhiteNoise, so it runs on any container host:
 
 ```bash
 docker build -t nasaq-api .
-docker run -p 8000:8000 -e DATABASE_URL=postgres://... -e PORT=8000 nasaq-api
+docker run -p 8000:8000 -e DATABASE_URL=postgres://... -e DJANGO_SECRET_KEY=... -e DJANGO_ALLOWED_HOSTS=localhost -e PORT=8000 nasaq-api
 ```
 
-Hosts that require a card at sign-up (Render, Fly.io, Northflank) run the same image; they were ruled out here because the free tiers ask for one.
+Railway was tried first and ruled out: its Free plan exists, but an account whose one-time trial has expired cannot create projects without choosing a plan, and the downgrade to Free fails for accounts in that state (Railway's own community forum has a run of reports). Render, Fly.io and Northflank were ruled out because their free tiers require a card at sign-up.
 
 ## Before going live
 
-- [ ] `DJANGO_SECRET_KEY` set to a fresh 50-character value.
-- [ ] `DJANGO_ALLOWED_HOSTS` covers your real hostnames.
+- [ ] `DJANGO_SECRET_KEY` is a fresh 50-character value, not the one in this deployment.
+- [ ] `DJANGO_ALLOWED_HOSTS` covers your real hostnames if you add a custom domain.
 - [ ] `python manage.py check --deploy` is clean.
 - [ ] The demo data and demo logins are removed.

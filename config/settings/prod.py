@@ -52,8 +52,12 @@ else:
         "tokens valid across deploys."
     )
 
-# Hosts such as Railway publish the service's own domain to the service.
-PUBLIC_DOMAIN = env("RAILWAY_PUBLIC_DOMAIN")
+# Hosts publish the service's own domain to the service: Railway as
+# RAILWAY_PUBLIC_DOMAIN, Vercel as VERCEL_PROJECT_PRODUCTION_URL (or the
+# deployment-specific VERCEL_URL). None of them includes a scheme.
+PUBLIC_DOMAIN = (
+    env("RAILWAY_PUBLIC_DOMAIN") or env("VERCEL_PROJECT_PRODUCTION_URL") or env("VERCEL_URL")
+)
 
 ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS") or [
     host for host in ("localhost", "127.0.0.1", "[::1]", PUBLIC_DOMAIN) if host

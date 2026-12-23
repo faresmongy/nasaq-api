@@ -4,6 +4,10 @@ A REST API for a private tutoring centre: students, teaching groups, sessions, a
 
 [![CI](https://github.com/faresmongy/nasaq-api/actions/workflows/ci.yml/badge.svg)](https://github.com/faresmongy/nasaq-api/actions/workflows/ci.yml)
 
+**Live API: <https://nasaq-api-eight.vercel.app>** - [Swagger](https://nasaq-api-eight.vercel.app/api/docs/) - [health](https://nasaq-api-eight.vercel.app/api/health/)
+
+Log in with `mona@nasaq.test` / `NasaqDemo!2026` (teacher) or `admin@nasaq.test` (admin).
+
 ![Swagger UI of the Nasaq API](docs/swagger-ui.png)
 
 ## What problem it solves
@@ -28,7 +32,7 @@ It is an independent, open-source API implementation of the same problem domain 
 - **Validation at the boundary** with readable error bodies: `{"detail": "Validation failed.", "errors": {"amount": ["Payment of 500.00 exceeds the remaining balance of 300.00 on this subscription."]}}`.
 - **OpenAPI 3 schema** at `/api/schema/`, Swagger UI at `/api/docs/`, ReDoc at `/api/redoc/`.
 - **69 tests** covering auth, permission isolation, validation, pagination, filtering and the money and attendance rules.
-- **Docker** (Postgres + web), **GitHub Actions** (ruff + the suite against PostgreSQL), and a `railway.json` that deploys to Railway's free, no-card tier with nothing to configure by hand.
+- **Docker** (Postgres + web), **GitHub Actions** (ruff + the suite against PostgreSQL), and a live deployment on Vercel with Neon PostgreSQL, both free tiers that need no card.
 
 ## Endpoints
 
@@ -153,9 +157,11 @@ ruff check . && ruff format --check .
 
 ## Deployment
 
-The target host is Railway: its Free plan needs no credit card, includes $5 of usage a month, and provides both the container and a PostgreSQL database. `railway.json` builds the Dockerfile, runs the migrations and the seed, then starts gunicorn on the port the platform injects.
+It runs on Vercel as a Python function against a Neon PostgreSQL database from the Vercel Marketplace, both on free tiers that need no card. Vercel detects `manage.py`, reads `WSGI_APPLICATION` and serves `config/wsgi.py:application`; `vercel.json` runs `collectstatic`, the migrations and the seed at build time, so a fresh database is never empty.
 
-Nothing has to be typed in: the settings module takes `DATABASE_URL` from the database service reference, derives `ALLOWED_HOSTS` and `CSRF_TRUSTED_ORIGINS` from the domain the platform injects (`RAILWAY_PUBLIC_DOMAIN`), exempts `/api/health/` from the HTTPS redirect in code, and generates a per-container `SECRET_KEY` when none is provided. The one thing a person does is sign in with GitHub and click through the five steps in [DEPLOYMENT.md](DEPLOYMENT.md).
+The settings module reads `DATABASE_URL` from the integration, derives `ALLOWED_HOSTS` and `CSRF_TRUSTED_ORIGINS` from the domain Vercel injects, and exempts `/api/health/` from the HTTPS redirect in code. On serverless the signing key has to be stable across instances, so `DJANGO_SECRET_KEY` is set explicitly there rather than generated per container.
+
+Measured on the live instance: cold `GET /api/health/` 0.20 s, `/api/docs/` 0.27 s, a login 0.57 s. [DEPLOYMENT.md](DEPLOYMENT.md) has the exact commands, what serverless changes, and the hosts that were ruled out (Railway's trial gate, and the free tiers that ask for a card).
 
 ## Project layout
 
