@@ -28,7 +28,7 @@ It is an independent, open-source API implementation of the same problem domain 
 - **Validation at the boundary** with readable error bodies: `{"detail": "Validation failed.", "errors": {"amount": ["Payment of 500.00 exceeds the remaining balance of 300.00 on this subscription."]}}`.
 - **OpenAPI 3 schema** at `/api/schema/`, Swagger UI at `/api/docs/`, ReDoc at `/api/redoc/`.
 - **69 tests** covering auth, permission isolation, validation, pagination, filtering and the money and attendance rules.
-- **Docker** (Postgres + web), **GitHub Actions** (ruff + the suite against PostgreSQL), and a **render.yaml** for a one-click deploy.
+- **Docker** (Postgres + web), **GitHub Actions** (ruff + the suite against PostgreSQL), and a `railway.json` for a free, no-card deploy.
 
 ## Endpoints
 
@@ -153,7 +153,9 @@ ruff check . && ruff format --check .
 
 ## Deployment
 
-`render.yaml` describes the whole stack: a managed PostgreSQL instance and a Python web service that builds with `collectstatic`, migrates, seeds the demo data and starts gunicorn. `DEPLOYMENT.md` has the exact steps, including the environment variables and what to change for a custom domain.
+The target host is Railway, whose Free plan needs no credit card: a PostgreSQL service plus this repository, built from the Dockerfile. `railway.json` runs the migrations and the seed before gunicorn starts, and `DEPLOYMENT.md` has the exact steps, the variables and what to change for a custom domain.
+
+Railway asks the account owner to sign in with GitHub once. That is the only step a person has to take; everything after it is the repository's own configuration.
 
 ## Project layout
 
