@@ -26,6 +26,10 @@ npx vercel integration add neon --name nasaq-db --json
 printf '%s' "$(python -c 'from django.core.management.utils import get_random_secret_key as k; print(k())')" \
   | npx vercel env add DJANGO_SECRET_KEY production
 printf '%s' config.settings.prod | npx vercel env add DJANGO_SETTINGS_MODULE production
+# Vercel sits in front of the function and overwrites X-Forwarded-For, so the
+# app must read the client address from the header Vercel sets, not the socket
+# peer it would otherwise see for every request.
+printf '%s' 1 | npx vercel env add THROTTLE_NUM_PROXIES production
 npx vercel --prod
 ```
 
@@ -36,6 +40,7 @@ That is the sequence that produced the live instance.
 - **No long-lived process.** Each request can land on a fresh function instance. That is why `DJANGO_SECRET_KEY` is set explicitly here instead of using the per-container generated key: with several instances, a generated key would invalidate tokens at random. Cold starts measured on the live instance: `GET /api/health/` 0.20 s, `GET /api/docs/` 0.27 s, a login 0.57 s.
 - **No writable disk.** Nothing writes to disk at request time: static files are collected at build and served by WhiteNoise from the bundle, and the database is external. Media uploads would need object storage.
 - **Function duration.** Queries are small and indexed; `maxDuration` is 60 s in `vercel.json`, far above what any endpoint needs.
+- **Throttle counters are per instance.** The rate limits are kept in Django's cache. With no `REDIS_URL` attached, each instance keeps its own counters, so the limits are exact within an instance and multiply by the number of instances under concurrency. Attaching a shared Redis (`REDIS_URL`) makes them global. The live demo runs without one, and the README says so rather than implying otherwise.
 - **Everything the reviewer asked for still runs in-process:** JWT auth with refresh blacklisting, role and centre permissions, pagination, filtering, search, ordering, the OpenAPI schema and the Swagger page.
 
 ## Environment variables
@@ -55,6 +60,8 @@ That is the sequence that produced the live instance.
 | `CELERY_BROKER_URL` | no | Defaults to `REDIS_URL`; without either, tasks run eagerly. |
 | `BILLING_REMINDER_EMAIL` | no | Where payment reminders go until a real mailbox is connected. |
 | `THROTTLE_AUTH` / `THROTTLE_ANON` / `THROTTLE_USER` | no | Rate limits, default `10/min`, `60/min` and `1000/hour`. |
+| `THROTTLE_NUM_PROXIES` | yes behind a proxy | `0` (default) means no proxy: forwarded headers are ignored and the socket peer is the client. `1` behind one proxy such as Vercel's edge, `2` behind two. Getting this wrong is the difference between a working throttle and one a client can dodge with a header. |
+| `THROTTLE_TRUSTED_HEADERS` | no | Headers to read the client address from when `THROTTLE_NUM_PROXIES` is not 0, in order of preference. Default `x-vercel-forwarded-for,x-forwarded-for`. |
 
 ## Background jobs and caching on Vercel
 

@@ -29,12 +29,12 @@ It is an independent, open-source API implementation of the same problem domain 
 - **PostgreSQL in production**, SQLite for a quick local run. Everything is configured from environment variables.
 - **Pagination** on every list endpoint. `?page_size=` is honoured up to a hard cap of 100.
 - **Filtering, search and ordering** with `django-filter` and DRF's filter backends, at least on students and payments.
-- **Rate limiting**: a scoped throttle on login and registration, plus global anonymous and per-user rates, all set by environment variable.
+- **Rate limiting**: a scoped throttle on login and registration, plus global anonymous and per-user rates, all set by environment variable. The client identity comes from the header a trusted proxy sets, so rotating `X-Forwarded-For` does not buy a fresh bucket (see [Rate limiting and client identity](#rate-limiting-and-client-identity)).
 - **Validation at the boundary** with readable error bodies: `{"detail": "Validation failed.", "errors": {"amount": ["Payment of 500.00 exceeds the remaining balance of 300.00 on this subscription."]}}`.
 - **Caching** for the dashboard summary and the four heaviest list endpoints, through Django's cache framework: Redis when `REDIS_URL` is set, the in-process cache otherwise, with version-based invalidation on every write.
 - **Background jobs** with Celery: a task that flags subscriptions as overdue, a task that emails a payment reminder, and a daily beat schedule that runs both. With no broker configured the tasks run inline, so a local run needs nothing extra.
 - **OpenAPI 3 schema** at `/api/schema/`, Swagger UI at `/api/docs/`, ReDoc at `/api/redoc/`.
-- **100 tests** covering auth, permission isolation, validation, pagination, filtering and the money and attendance rules.
+- **106 tests** covering auth, permission isolation, validation, pagination, filtering and the money and attendance rules.
 - **Docker** (Postgres + web), **GitHub Actions** (ruff + the suite against PostgreSQL), and a live deployment on Vercel with Neon PostgreSQL, both free tiers that need no card.
 
 ## Endpoints
@@ -192,6 +192,23 @@ python manage.py shell -c "from billing.tasks import daily_billing_run; print(da
 
 **Settings fail closed.** The production settings module raises at import if `DJANGO_SECRET_KEY` or `DJANGO_ALLOWED_HOSTS` is missing, rather than booting with a development default.
 
+## Rate limiting and client identity
+
+A throttle needs two things to hold: a low rate, and an identity the client cannot choose. The rate was there from the start (`auth` scope, 10/min). The identity was not.
+
+DRF's stock `AnonRateThrottle` builds its key from the whole `X-Forwarded-For` header when `NUM_PROXIES` is 0, which is the default. So `curl -H "X-Forwarded-For: 203.0.113.$i"` got a fresh bucket on every request. Measured against the production settings with no proxy in front, 25 login attempts with a rotating header: **25 x 401, zero 429**. The same 25 attempts without the header: 10 x 401, then 429 from the 11th.
+
+`core/throttling.py` now decides the identity in one place, and the login, register, anonymous and per-user throttles all use it:
+
+- `THROTTLE_NUM_PROXIES=0` (default, directly exposed): forwarded headers are ignored entirely and the socket peer address is the identity.
+- `THROTTLE_NUM_PROXIES=1` behind one proxy: the identity is the Nth address counted **from the right** of the chain, so anything the client appends to the left cannot change it. It prefers the header the platform sets itself, listed in `THROTTLE_TRUSTED_HEADERS` (default `x-vercel-forwarded-for,x-forwarded-for`).
+
+After the change the same rotating sequence gives 10 x 401 then 429 locally (both with no proxy and with `THROTTLE_NUM_PROXIES=1` and a fixed platform header), and 9 x 401 then 429 on the live instance.
+
+Vercel overwrites `X-Forwarded-For` at its edge and sets `X-Vercel-Forwarded-For`, which is why the live instance was already immune before the fix. The fix stops the code depending on that accident, which is what matters for the container behind someone else's proxy.
+
+**Where the live demo is still weaker than the code.** The counters live in Django's cache, and the live instance has no Redis attached, so each serverless instance counts in its own memory. Sequentially the limit is exact (429 on the 10th attempt, measured). Under enough concurrency to land on several warm instances at once the effective limit multiplies by the number of instances. Setting `REDIS_URL` to a shared Redis makes the counters shared and the limit exact across instances; the free deployment does not do that, and this paragraph is here instead of a claim that it does.
+
 ## Difficulties I hit
 
 1. **`related_name="groups"` on `Group.teacher` collided with Django's `User.groups`.** `makemigrations` refused to start with E302/E303. Renamed the reverse accessor to `taught_groups` and kept the field name `teacher`.
@@ -201,6 +218,7 @@ python manage.py shell -c "from billing.tasks import daily_billing_run; print(da
 5. **The HTTPS redirect blocked the health check.** `SECURE_REDIRECT_EXEMPT` is matched against the request path with the leading slash already stripped, so `^/api/health/$` never matched and the host's health probe got a 301. Found by running gunicorn with the production settings and curling it; the pattern is `^api/health/$`.
 6. **Money rendered as `200`, not `200.00`.** `Sum()` over a `Decimal` column comes back with no decimal places, so the balance field disagreed with the price field in the same response. Quantizing to two places in the model fixed it everywhere at once.
 7. **The login was case sensitive.** `authenticate()` compares the email exactly. The login serializer lowercases the address before it reaches the auth backend.
+8. **The throttle I shipped could be walked around with one header.** A reviewer sent 25 login attempts with a different `X-Forwarded-For` each time and got 25 tries instead of 10, because DRF counts the header itself as the client when `NUM_PROXIES` is 0. The fix is above; the lesson is that a rate limit is only as good as the identity it counts, and I had tested the rate but not the identity.
 
 ## Deployment
 
@@ -208,7 +226,7 @@ It runs on Vercel as a Python function against a Neon PostgreSQL database from t
 
 The settings module reads `DATABASE_URL` from the integration, derives `ALLOWED_HOSTS` and `CSRF_TRUSTED_ORIGINS` from the domain Vercel injects, and exempts `/api/health/` from the HTTPS redirect in code. On serverless the signing key has to be stable across instances, so `DJANGO_SECRET_KEY` is set explicitly there rather than generated per container.
 
-**What the live deployment does and does not run.** It runs the API and the cache, with the cache in the process's own memory (Vercel has no Redis attached to this project), so each instance caches its own pages for the 60-second TTL. It does **not** run a Celery worker or beat: a serverless function has no long-lived process to host them. Background jobs are therefore a local and Docker feature, not part of the live demo; the code, the tasks and their tests are the same either way, and `docker compose up` runs them for real.
+**What the live deployment does and does not run.** It runs the API and the cache, with the cache in the process's own memory (Vercel has no Redis attached to this project), so each instance caches its own pages for the 60-second TTL and each instance keeps its own throttle counters. The rate limits hold per instance, not globally; [Rate limiting and client identity](#rate-limiting-and-client-identity) says exactly what that costs. It does **not** run a Celery worker or beat: a serverless function has no long-lived process to host them. Background jobs are therefore a local and Docker feature, not part of the live demo; the code, the tasks and their tests are the same either way, and `docker compose up` runs them for real.
 
 Measured on the live instance: cold `GET /api/health/` 0.20 s, `/api/docs/` 0.27 s, a login 0.57 s. [DEPLOYMENT.md](DEPLOYMENT.md) has the exact commands, what serverless changes, and the hosts that were ruled out (Railway's trial gate, and the free tiers that ask for a card).
 
