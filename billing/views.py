@@ -1,5 +1,9 @@
 """Viewsets for subscriptions and payments."""
 
+from decimal import Decimal
+
+from django.db.models import DecimalField, Sum, Value
+from django.db.models.functions import Coalesce
 from rest_framework import viewsets
 from rest_framework.permissions import IsAuthenticated
 
@@ -15,7 +19,14 @@ class SubscriptionViewSet(CachedListMixin, CentreScopedQuerysetMixin, viewsets.M
     """What each student owes, with the paid total and the remaining balance."""
 
     cache_scope = "subscription"
-    queryset = Subscription.objects.select_related("student", "group").prefetch_related("payments")
+    # The paid total is summed in the query, not per row in the serializer.
+    queryset = Subscription.objects.select_related("student", "group").annotate(
+        paid_total=Coalesce(
+            Sum("payments__amount"),
+            Value(Decimal("0.00")),
+            output_field=DecimalField(max_digits=10, decimal_places=2),
+        )
+    )
     serializer_class = SubscriptionSerializer
     permission_classes = [IsAuthenticated, IsSameCentre]
     centre_lookup = "student__centre"

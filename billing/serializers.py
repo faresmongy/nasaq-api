@@ -38,10 +38,16 @@ class SubscriptionSerializer(CentreScopedRelationMixin, serializers.ModelSeriali
         validators = []
 
     def get_total_paid(self, obj) -> str:
-        return str(obj.total_paid())
+        annotated = getattr(obj, "paid_total", None)
+        if annotated is None:
+            return str(obj.total_paid())
+        return str(Decimal(annotated).quantize(Decimal("0.01")))
 
     def get_balance(self, obj) -> str:
-        return str(obj.remaining_balance())
+        annotated = getattr(obj, "paid_total", None)
+        if annotated is None:
+            return str(obj.remaining_balance())
+        return str((obj.price - Decimal(annotated)).quantize(Decimal("0.01")))
 
     def validate(self, attrs):
         student = attrs.get("student") or getattr(self.instance, "student", None)
