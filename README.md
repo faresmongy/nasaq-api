@@ -61,6 +61,25 @@ It is an independent, open-source API implementation of the same problem domain 
 
 Every list endpoint accepts `?page=`, `?page_size=` (max 100), `?search=`, `?ordering=` and its own filters.
 
+## Requirements
+
+Python 3.11 or newer; CI and the live deployment run 3.12. The pins are exact and live in two files that are kept in step: `requirements.txt` for Docker and CI, `pyproject.toml` for the Vercel build.
+
+| Package | Version | Notes |
+| --- | --- | --- |
+| Django | 5.2.20 | Current LTS, supported to April 2028. The previous pin, 5.0.6, was past end of life and carried 105 of the 126 open Dependabot alerts on this repository. |
+| djangorestframework | 3.18.3 | |
+| djangorestframework-simplejwt | 5.5.1 | |
+| django-filter | 26.1 | |
+| drf-spectacular | 0.30.0 | |
+| psycopg[binary] | 3.3.11 | PostgreSQL driver. |
+| celery[redis] | 5.4.0 | Background jobs. |
+| redis | 5.0.8 | Cache and broker client. |
+| gunicorn | 22.0.0 | Production server for Docker and container hosts. |
+| whitenoise | 6.6.0 | Static files from the bundle. |
+
+The upgrade to Django 5.2 was a version bump and nothing else: no deprecated API was in use, `manage.py check --deploy` is clean, `makemigrations --check` reports no changes, and the suite runs green on both SQLite and PostgreSQL.
+
 ## Quick start (SQLite, no Docker)
 
 ```bash
