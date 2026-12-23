@@ -129,9 +129,14 @@ REST_FRAMEWORK = {
     ],
     "EXCEPTION_HANDLER": "core.exceptions.api_exception_handler",
     "DEFAULT_THROTTLE_CLASSES": [
-        "rest_framework.throttling.AnonRateThrottle",
+        "core.throttling.TrustedProxyAnonThrottle",
         "rest_framework.throttling.UserRateThrottle",
     ],
+    # Left unset, DRF builds the client identity from the whole X-Forwarded-For
+    # header, which any client can rotate. The value below is what the stock
+    # throttles use; core.throttling applies the same rule to the header the
+    # platform sets itself.
+    "NUM_PROXIES": int(env("THROTTLE_NUM_PROXIES", "0")),
     "DEFAULT_THROTTLE_RATES": {
         "anon": env("THROTTLE_ANON", "60/min"),
         "user": env("THROTTLE_USER", "1000/hour"),
@@ -174,6 +179,13 @@ else:
     }
 
 CACHE_TTL_SECONDS = int(env("CACHE_TTL_SECONDS", "60"))
+
+# How many proxies sit in front of the app, and which header they set. Zero
+# means "no proxy": forwarded headers are ignored and REMOTE_ADDR is used.
+THROTTLE_NUM_PROXIES = int(env("THROTTLE_NUM_PROXIES", "0"))
+THROTTLE_TRUSTED_HEADERS = env_list(
+    "THROTTLE_TRUSTED_HEADERS", "x-vercel-forwarded-for,x-forwarded-for"
+)
 
 # --------------------------------------------------------------------------
 # Celery

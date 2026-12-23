@@ -4,7 +4,6 @@ from drf_spectacular.utils import extend_schema
 from rest_framework import status, viewsets
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
-from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
@@ -18,12 +17,13 @@ from accounts.serializers import (
     UserSerializer,
 )
 from core.permissions import IsAdminRole
+from core.throttling import TrustedProxyScopedThrottle
 
 
 class RegisterView(APIView):
     permission_classes = [AllowAny]
     serializer_class = RegisterSerializer
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [TrustedProxyScopedThrottle]
     throttle_scope = "auth"
 
     @extend_schema(summary="Create a centre and its first admin", tags=["auth"])
@@ -45,7 +45,7 @@ class RegisterView(APIView):
 class LoginView(TokenObtainPairView):
     permission_classes = [AllowAny]
     serializer_class = LoginSerializer
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [TrustedProxyScopedThrottle]
     throttle_scope = "auth"
 
 
