@@ -4,7 +4,7 @@ A REST API for a private tutoring centre: students, teaching groups, sessions, a
 
 [![CI](https://github.com/faresmongy/nasaq-api/actions/workflows/ci.yml/badge.svg)](https://github.com/faresmongy/nasaq-api/actions/workflows/ci.yml)
 
-**Live API: <https://nasaq-api-eight.vercel.app>** - [Swagger](https://nasaq-api-eight.vercel.app/api/docs/) - [health](https://nasaq-api-eight.vercel.app/api/health/)
+**Live API: <https://nasaq-api-eight.vercel.app>** - the bare domain redirects to [Swagger](https://nasaq-api-eight.vercel.app/api/docs/); health is at [/api/health/](https://nasaq-api-eight.vercel.app/api/health/).
 
 Log in with `mona@nasaq.test` / `NasaqDemo!2026` (teacher) or `admin@nasaq.test` (admin).
 
@@ -31,7 +31,7 @@ It is an independent, open-source API implementation of the same problem domain 
 - **Filtering, search and ordering** with `django-filter` and DRF's filter backends, at least on students and payments.
 - **Validation at the boundary** with readable error bodies: `{"detail": "Validation failed.", "errors": {"amount": ["Payment of 500.00 exceeds the remaining balance of 300.00 on this subscription."]}}`.
 - **OpenAPI 3 schema** at `/api/schema/`, Swagger UI at `/api/docs/`, ReDoc at `/api/redoc/`.
-- **69 tests** covering auth, permission isolation, validation, pagination, filtering and the money and attendance rules.
+- **70 tests** covering auth, permission isolation, validation, pagination, filtering and the money and attendance rules.
 - **Docker** (Postgres + web), **GitHub Actions** (ruff + the suite against PostgreSQL), and a live deployment on Vercel with Neon PostgreSQL, both free tiers that need no card.
 
 ## Endpoints
@@ -119,7 +119,7 @@ DATABASE_URL=postgres://nasaq:nasaq@localhost:5432/nasaq python manage.py test  
 ruff check . && ruff format --check .
 ```
 
-69 tests, all passing on SQLite and on PostgreSQL 16.2. They cover:
+70 tests, all passing on SQLite and on PostgreSQL 16.2. They cover:
 
 - registration, login, refresh, logout and refresh blacklisting;
 - permission isolation between two centres, for list, retrieve, update, delete and writable foreign keys;

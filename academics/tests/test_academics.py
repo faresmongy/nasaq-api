@@ -243,6 +243,11 @@ class SchemaAndHealthTests(BaseAPITestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data, {"status": "ok", "database": "ok"})
 
+    def test_root_redirects_to_the_docs(self):
+        response = self.client.get("/")
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.headers["Location"], "/api/docs/")
+
     def test_openapi_schema_is_served(self):
         response = self.client.get("/api/schema/")
         self.assertEqual(response.status_code, 200)

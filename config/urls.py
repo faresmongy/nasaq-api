@@ -2,6 +2,7 @@
 
 from django.contrib import admin
 from django.urls import include, path
+from django.views.generic import RedirectView
 from drf_spectacular.views import SpectacularAPIView, SpectacularRedocView, SpectacularSwaggerView
 from rest_framework.routers import DefaultRouter
 
@@ -12,6 +13,8 @@ api_router = DefaultRouter()
 api_router.register("teachers", TeacherViewSet, basename="teacher")
 
 urlpatterns = [
+    # The bare domain is the link people are given, so send it to the docs.
+    path("", RedirectView.as_view(url="/api/docs/", permanent=False), name="root"),
     path("admin/", admin.site.urls),
     path("api/auth/", include("accounts.urls")),
     path("api/", include("academics.urls")),

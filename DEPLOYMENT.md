@@ -1,6 +1,6 @@
 # Deployment
 
-**Live instance: https://nasaq-api-eight.vercel.app** - Swagger at `/api/docs/`, health at `/api/health/`.
+**Live instance: https://nasaq-api-eight.vercel.app** - the root redirects to `/api/docs/`; health at `/api/health/`.
 
 It runs as a Vercel Python function against a Neon PostgreSQL database provisioned through the Vercel Marketplace. Both are free tiers with no credit card.
 
