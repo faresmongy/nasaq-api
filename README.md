@@ -142,7 +142,7 @@ DATABASE_URL=postgres://nasaq:nasaq@localhost:5432/nasaq python manage.py test  
 ruff check . && ruff format --check .
 ```
 
-100 tests, all passing on SQLite and on PostgreSQL 16.2. They cover:
+106 tests, all passing on SQLite and on PostgreSQL 16.2. They cover:
 
 - registration, login, refresh, logout and refresh blacklisting;
 - permission isolation between two centres, for list, retrieve, update, delete and writable foreign keys;
